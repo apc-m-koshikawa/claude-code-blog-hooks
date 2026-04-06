@@ -2,17 +2,6 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Write|Edit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/lint-article.sh",
-            "timeout": 10,
-            "statusMessage": "記事リンター実行中..."
-          }
-        ]
-      },
-      {
         "matcher": "Bash",
         "hooks": [
           {
@@ -31,8 +20,32 @@
         "hooks": [
           {
             "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/lint-article.sh",
+            "timeout": 10,
+            "statusMessage": "記事リンター実行中..."
+          },
+          {
+            "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/check-qiita-dollar.sh",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/ai-style-check.sh",
+            "timeout": 20,
+            "statusMessage": "AI文体チェック（Sonnet）実行中..."
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/grok-nxn-check.sh",
+            "timeout": 25,
+            "statusMessage": "Grok n:nチェック実行中..."
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/grok-article-review.sh",
+            "timeout": 30,
+            "statusMessage": "Grok読者レビュー実行中..."
           }
         ]
       }
@@ -62,5 +75,8 @@
         ]
       }
     ]
+  },
+  "enabledPlugins": {
+    "codex@openai-codex": true
   }
 }

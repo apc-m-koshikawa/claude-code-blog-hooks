@@ -1,6 +1,6 @@
 #!/bin/bash
 # .claude/hooks/lint-article.sh
-# PreToolUse (Write|Edit) — article.md への書き込み前にルール違反を検出
+# PostToolUse (Write|Edit) — article.md への書き込み後にルール違反を検出
 
 INPUT=$(cat)
 FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.file_path')
@@ -10,8 +10,19 @@ if [[ "$FILE_PATH" != *"/article.md" ]]; then
   exit 0
 fi
 
-# Write の場合は content、Edit の場合は new_string を検査
-CONTENT=$(echo "$INPUT" | jq -r '.tool_input.content // .tool_input.new_string // empty')
+# Write の場合は content、Edit の場合はファイル全体を読む
+# Edit は差分しか渡されないため、Qiita判定やファイル全体の検査が正しくできない
+TOOL_NAME=$(echo "$INPUT" | jq -r '.tool_name // empty')
+if [ "$TOOL_NAME" = "Edit" ]; then
+  # Edit後のファイル全体を検査対象にする
+  if [ -f "$FILE_PATH" ]; then
+    CONTENT=$(cat "$FILE_PATH")
+  else
+    exit 0
+  fi
+else
+  CONTENT=$(echo "$INPUT" | jq -r '.tool_input.content // empty')
+fi
 if [ -z "$CONTENT" ]; then
   exit 0
 fi
@@ -45,6 +56,11 @@ if [ "$IS_QIITA" = false ]; then
     fi
   fi
 
+  # 2b. はてなブログ記事でQiita向けの\$エスケープが残っている
+  if echo "$PROSE" | grep -qF '\$'; then
+    ERRORS="${ERRORS}\n- Qiita用エスケープ: はてなブログ記事に \\\\\\$ が残っています。はてなブログではエスケープ不要なので \\$ を \$ に戻してください"
+  fi
+
   # 3. はてなブログ記事でMermaid記法を使用
   if echo "$CONTENT" | grep -q '```mermaid'; then
     ERRORS="${ERRORS}\n- Mermaid記法: はてなブログではMermaid記法は使えません。テーブルか画像で表現してください"
@@ -69,6 +85,28 @@ fi
 
 # === 共通ルール（両プラットフォーム） ===
 
+# 4b. 文字化け（U+FFFD replacement character）チェック
+if printf '%s' "$CONTENT" | LC_ALL=C grep -q $'\xef\xbf\xbd'; then
+  ERRORS="${ERRORS}\n- 文字化け: 置換文字（U+FFFD）が含まれています。該当箇所を修正してください"
+fi
+
+# 4m. Mermaid内の \n チェック（<br/>を使うべき）
+MERMAID_BLOCKS=$(echo "$CONTENT" | awk '/^```mermaid/{in_m=1; next} /^```/{if(in_m) in_m=0; next} in_m{print}')
+if [ -n "$MERMAID_BLOCKS" ]; then
+  if echo "$MERMAID_BLOCKS" | grep -qF '\n'; then
+    ERRORS="${ERRORS}\n- Mermaid記法: \\\\nはレンダラーにより動作が異なります。改行には<br/>を使用してください"
+  fi
+fi
+
+# 4c. 文末の常体チェック（です・ます調に統一）
+# 「。」で終わる文のうち、です・ます調でないものを検出
+# 引用（> ）行、リスト（- ）行、見出し（# ）行はスキップ
+JOTAI_LINES=$(echo "$PROSE" | grep -vE '^(>|\s*-|\s*#|$)' | grep -E '。\s*$' | grep -vE '(です|ます|ません|ませんか|でした|ました|ください|ましょう|でしょうか|でしょう)。')
+if [ -n "$JOTAI_LINES" ]; then
+  SAMPLE=$(echo "$JOTAI_LINES" | head -1 | sed 's/^[[:space:]]*//' | cut -c1-40)
+  ERRORS="${ERRORS}\n- 文体の揺れ: 常体（だ・である調）の文末があります。「です・ます」調に統一してください（例: 「${SAMPLE}...」）"
+fi
+
 # 4. 公開記事で役職表記が露出（references.mdは対象外、コードブロック外のみ）
 if [[ "$FILE_PATH" != *"references.md" ]]; then
   if echo "$PROSE" | grep -qE '(部長|室長|マネージャー|リーダー|課長|上司|部下)'; then
@@ -76,12 +114,27 @@ if [[ "$FILE_PATH" != *"references.md" ]]; then
   fi
 fi
 
-# 5. 拡張子付きファイル名+全角括弧でリンク誤認（CLAUDE.md（説明）等がURLリンクになる）
+# 5. 禁則処理: 句読点の直後に閉じ括弧（。）、。」、、）、、」）
+if echo "$PROSE" | grep -qE '[。、][）」\)]'; then
+  ERRORS="${ERRORS}\n- 禁則処理: 句読点（。、）の直後に閉じ括弧（）」）が来ています。句読点を削除してください"
+fi
+
+# 6. 拡張子付きファイル名+全角括弧でリンク誤認（CLAUDE.md（説明）等がURLリンクになる）
 if echo "$PROSE" | grep -qE '\.\w+（'; then
   ERRORS="${ERRORS}\n- ファイル名+括弧: 拡張子の直後に全角括弧があるとMarkdownがリンクと誤認します。バッククォートで囲んでください（例: \`CLAUDE.md\`（説明））"
 fi
 
-# 6. 技術スタック名の略称チェック（コードブロック外のみ）
+# 7. 「## お知らせ」が残っていないか（廃止済み見出し）
+if echo "$CONTENT" | grep -qE '^## お知らせ\s*$'; then
+  ERRORS="${ERRORS}\n- 廃止済み見出し: 「## お知らせ」は不要です。削除してください"
+fi
+
+# 8. 「## 参考」セクションがあるか（フッター前に必須）
+if ! echo "$CONTENT" | grep -qE '^## 参考'; then
+  ERRORS="${ERRORS}\n- 参考セクション未配置: フッターの前に「## 参考」セクションを配置してください"
+fi
+
+# 9. 技術スタック名の略称チェック（コードブロック外のみ）
 if echo "$PROSE" | grep -iE '(^|[^A-Za-z])(Copilot CLI|Copilot Chat)([^A-Za-z]|$)' | grep -ivq 'GitHub Copilot'; then
   ERRORS="${ERRORS}\n- 正式名称: 「GitHub Copilot CLI」「GitHub Copilot Chat」のようにフル名称を使用してください"
 fi

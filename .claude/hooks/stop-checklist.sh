@@ -47,7 +47,7 @@ fi
 
 # 2. フッターテンプレートが含まれているか（はてなブログのみ）
 if [ "$IS_QIITA" = false ]; then
-  if ! grep -q 'お知らせ' "$RECENT_ARTICLE" 2>/dev/null; then
+  if ! grep -q 'ACS 事業部のご紹介' "$RECENT_ARTICLE" 2>/dev/null; then
     CHECKLIST="${CHECKLIST}\n- [ ] フッター（お知らせセクション）が未配置です"
   fi
 fi
